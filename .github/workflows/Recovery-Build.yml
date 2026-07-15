@@ -1,0 +1,119 @@
+name: OrangeFox Recovery - avalon
+
+on:
+  workflow_dispatch:
+    inputs:
+      MANIFEST_BRANCH:
+        description: 'Manifest Branch'
+        required: true
+        default: '12.1'
+      DEVICE_TREE_URL:
+        description: 'Device Tree URL'
+        required: true
+        default: 'https://github.com/root-xexe/android_device_oneplus_avalon'
+      DEVICE_TREE_BRANCH:
+        description: 'Device Tree Branch'
+        required: true
+        default: 'android-12.1'
+      BUILD_TARGET:
+        description: 'Build Target'
+        required: true
+        default: 'recovery'
+        type: choice
+        options:
+          - recovery
+          - boot
+          - vendorboot
+
+jobs:
+  build:
+    if: github.event.repository.owner.id == github.event.sender.id
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        uses: rokibhasansagar/slimhub_actions@main
+
+      - name: Setup build environment
+        run: |
+          mkdir -p workspace
+          echo "WORKSPACE=$GITHUB_WORKSPACE/workspace" >> $GITHUB_ENV
+          sudo apt update -qq
+          DEBIAN_FRONTEND=noninteractive sudo apt install -yq \
+            linux-modules-extra-$(uname -r) git python3 tar aria2
+          git clone https://gitlab.com/OrangeFox/misc/scripts --depth=1
+          cd scripts
+          sudo bash setup/android_build_env.sh
+          sed -i 's/cd -/cd ../g' setup/install_android_sdk.sh
+          sudo bash setup/install_android_sdk.sh
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '11'
+
+      - name: Setup swap
+        uses: pierotofy/set-swap-space@master
+        with:
+          swap-size-gb: 12
+
+      - name: Sync OrangeFox source
+        run: |
+          git clone https://gitlab.com/OrangeFox/sync.git --depth=1
+          cd sync
+          ./orangefox_sync.sh \
+            --branch ${{ github.event.inputs.MANIFEST_BRANCH }} \
+            --path ${{ env.WORKSPACE }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}
+
+      - name: Clone device tree
+        run: |
+          git clone ${{ github.event.inputs.DEVICE_TREE_URL }} \
+            -b ${{ github.event.inputs.DEVICE_TREE_BRANCH }} \
+            ${{ env.WORKSPACE }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}/device/oneplus/avalon \
+            --depth=1
+
+      - name: Build
+        run: |
+          cd ${{ env.WORKSPACE }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}
+          source build/envsetup.sh
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export FOX_BUILD_DEVICE=avalon
+          export OF_MAINTAINER="ROOT-X"
+          export OF_SCREEN_H=2412
+          export OF_SCREEN_W=1080
+          export OF_CLOCK_POS=1
+          export OF_PATCH_AVB20=1
+          export OF_DONT_PATCH_ENCRYPTED_DEVICE=1
+          export FOX_USE_TWRP_RECOVERY_IMAGE_BUILDER=1
+          export FOX_RECOVERY_INSTALL_IN_RECOVERY_PARTITION=1
+          lunch twrp_avalon-eng
+          make clean
+          mka adbd ${{ github.event.inputs.BUILD_TARGET }}image -j$(nproc --all)
+
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.run_id }}
+          name: OrangeFox-avalon-${{ github.run_id }}
+          files: |
+            ${{ env.WORKSPACE }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}/out/target/product/avalon/*.img
+            ${{ env.WORKSPACE }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}/out/target/product/avalon/*.zip
+          body: |
+            Device: OnePlus Nord 4 (avalon)
+            Maintainer: NO
+            Manifest: fox_${{ github.event.inputs.MANIFEST_BRANCH }}
+            Target: ${{ github.event.inputs.BUILD_TARGET }}
+
+            Flash:
+            fastboot flash recovery <filename>.img
+            fastboot reboot recovery
+
+            Unofficial build. Flash at your own risk.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
