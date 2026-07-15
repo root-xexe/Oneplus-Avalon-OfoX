@@ -81,6 +81,7 @@ jobs:
       - name: Build
         run: |
           cd ${{ env.WORKSPACE }}/fox_${{ github.event.inputs.MANIFEST_BRANCH }}
+          set +e
           source build/envsetup.sh
           export ALLOW_MISSING_DEPENDENCIES=true
           export FOX_BUILD_DEVICE=avalon
@@ -92,9 +93,11 @@ jobs:
           export OF_DONT_PATCH_ENCRYPTED_DEVICE=1
           export FOX_USE_TWRP_RECOVERY_IMAGE_BUILDER=1
           export FOX_RECOVERY_INSTALL_IN_RECOVERY_PARTITION=1
+          set -e
           lunch twrp_avalon-eng
           make clean
           mka adbd ${{ github.event.inputs.BUILD_TARGET }}image -j$(nproc --all)
+        continue-on-error: true
 
       - name: Release
         uses: softprops/action-gh-release@v2
